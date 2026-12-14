@@ -277,7 +277,7 @@ risk.
 
 ## Fork changes
 
-This is a fork of GTAI-1/flow-mcp at upstream commit 25be199. **The whole fork has only been tested offline** (unit tests, a local HTTP server, ffmpeg); it has never been run against a signed-in Flow. What it changes:
+This is a fork of GTAI-1/flow-mcp at upstream commit 25be199. It is tested offline (`npm test`), and on 2026-12-14 these paths were also run once against a signed-in Flow on Windows 11 with Chrome 158: `flow_status`, `flow_new_project`, a free still through `flow_generate` (download included), `flow_storyboard` frames (3 stills) and videos (2 clips of 4 s at 360p, 8 credits), and `flow_assemble`. Everything else in the fork has only been tested offline. What it changes:
 
 **Safety**
 - Downloads: the system Downloads folder (`~/Downloads`) is only consulted when nothing is arriving in the tool's own folder (no download in progress there, and none for a few seconds). Only files that look like media or ZIP by their content and that appeared after the download started are considered. Such a file is **copied** into the tool's folder, never moved or deleted, so a Flow file that Chrome put in Downloads stays there as well. Set `FLOW_MCP_WATCH_SYSTEM_DOWNLOADS=0` to never look there. Remaining risk: a media file you download yourself at that moment could be picked up as the result.
@@ -288,6 +288,7 @@ This is a fork of GTAI-1/flow-mcp at upstream commit 25be199. **The whole fork h
 - If a program that is not Chrome's DevTools endpoint answers on the CDP port, you now get a clear error naming `FLOW_MCP_CDP_PORT`.
 
 **What has not been checked against a live Flow**
+- Everything not named above, including the system-Downloads fallback, the Studio panel in a browser, `flow_vertical` on a Flow clip, and every upstream tool not listed.
 - No selector, label, click path or timeout in the Flow driver was changed. But two things that do reach Flow differ from upstream and have not been tried in a signed-in Flow session: project names may now contain non-ASCII letters, and those names are used in the tile titles and collection names the driver types into Flow and later looks up.
 
 **Windows**
@@ -295,7 +296,7 @@ This is a fork of GTAI-1/flow-mcp at upstream commit 25be199. **The whole fork h
 
 **New tools**
 - `flow_vertical`: local ffmpeg, 9:16 from a finished video (`blur` fill or centre `crop`), no Flow, no credits.
-- `flow_storyboard`: N shots chained through N+1 frames. Phase `frames` queues the stills (each made with the previous one as a reference), phase `videos` queues clips from frame k-1 to frame k. Example:
+- `flow_storyboard`: N shots chained through N+1 frames. Phase `frames` queues the stills (each made with the previous one as a reference and worded as an edit of it, so write later frame prompts as the one thing that changes; frames can still drift), phase `videos` queues clips from frame k-1 to frame k. Example:
   1. `flow_storyboard {phase:"frames", project:"Rain", aspect_ratio:"9:16", setting_card:"Mia, 8, red raincoat...", frames:[f1,f2,f3]}`
   2. `flow_wait` until finished; note each job's file path
   3. look at the frames; `flow_retry` any that failed

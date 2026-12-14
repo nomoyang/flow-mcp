@@ -10,7 +10,7 @@ process.env.FLOW_MCP_HOME = join(base, "home");
 process.env.FLOW_MCP_OUTPUT = join(base, "out");
 process.env.FLOW_MCP_PORT = "47313";
 const { shapes } = await import("../dist/core.js");
-const { planFrames, planShots, planStoryboard } = await import("../dist/storyboard.js");
+const { planFrames, planShots, planStoryboard, EDIT_LEAD, CARD_LEAD } = await import("../dist/storyboard.js");
 const generateSchema = z.object(shapes.generate);
 
 const dir = join(base, "frames 圖");
@@ -34,8 +34,8 @@ test("planFrames: N+1 image scenes, one aspect, verbatim card, chained reference
   plan.scenes.forEach((s, i) => {
     assert.equal(s.type, "image");
     assert.equal(s.aspect_ratio, "9:16");
-    assert.ok(s.prompt.startsWith(card), "card verbatim prefix");
-    assert.ok(s.prompt.endsWith(frames[i]));
+    assert.ok(s.prompt.includes(card), "card verbatim"); if (i === 0) assert.ok(s.prompt.startsWith(card)); else { assert.ok(s.prompt.startsWith(EDIT_LEAD + frames[i]), "edit wording first"); assert.ok(s.prompt.endsWith(CARD_LEAD + card), "card last"); }
+    assert.ok(s.prompt.includes(frames[i]));
     assert.equal(s.model, "Nano Banana 3");
     if (i === 0) assert.ok(!s.reference_previous);
     else assert.equal(s.reference_previous, true);
@@ -49,9 +49,9 @@ test("planFrames: N+1 image scenes, one aspect, verbatim card, chained reference
   });
 });
 
-test("planFrames without a card keeps the prompt as is", () => {
+test("planFrames without a card: frame 1 as is, later frames worded as an edit", () => {
   const plan = planFrames({ phase: "frames", project: "P", aspect_ratio: "16:9", frames: ["a", "b"] });
-  assert.deepEqual(plan.scenes.map((s) => s.prompt), ["a", "b"]);
+  assert.deepEqual(plan.scenes.map((s) => s.prompt), ["a", EDIT_LEAD + "b"]);
   generateSchema.parse(plan);
 });
 

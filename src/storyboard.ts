@@ -76,6 +76,19 @@ function aspectOf(i: Pick<StoryboardInput, "aspect_ratio">): "16:9" | "9:16" {
   return i.aspect_ratio;
 }
 
+// Frames after the first carry the previous frame as a reference image. Worded as a plain scene description, the model
+// redrew the subject each time (a paper boat's sail went from tall to flat between frames 1 and 2, seen live
+// 2026-12-14). Worded as an edit of the attached image that changes one thing, the same three frames kept the boat's
+// shape. One run of each wording: an indication, not a measurement.
+export const EDIT_LEAD =
+  "Edit the attached reference image. Keep exactly the same subject (same shape, proportions, folds, colours and size), the same props, the same place, lighting, art style, camera position and framing. Add nothing new. Change only this: ";
+export const CARD_LEAD = "The locked description, unchanged: ";
+
+function framePrompt(card: string, frame: string, index: number): string {
+  if (index === 0) return card ? `${card}\n\n${frame}` : frame;
+  return card ? `${EDIT_LEAD}${frame}\n\n${CARD_LEAD}${card}` : `${EDIT_LEAD}${frame}`;
+}
+
 export function planFrames(input: StoryboardInput): Plan {
   const aspect_ratio = aspectOf(input);
   const frames = input.frames;
@@ -85,7 +98,7 @@ export function planFrames(input: StoryboardInput): Plan {
   const scenes = frames.map((frame, i): PlannedScene => {
     if (!frame.trim()) throw new Error(`Frame ${i + 1} has an empty prompt.`);
     return {
-      prompt: card ? `${card}\n\n${frame}` : frame,
+      prompt: framePrompt(card, frame, i),
       type: "image",
       aspect_ratio,
       ...(input.model ? { model: input.model } : {}),

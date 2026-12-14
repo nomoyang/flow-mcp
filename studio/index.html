@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Flow Studio</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -484,7 +485,7 @@ function showTab(name) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 $("#tabs").addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) showTab(b.dataset.tab); });
-// A link can open a tab directly, e.g. http://127.0.0.1:8787/#captions.
+// A link can open a tab directly: append the hash to the tokenised link, e.g. http://127.0.0.1:8787/?token=…#captions.
 const hashTab = () => { const t = location.hash.slice(1); return $(`#tabs button[data-tab="${CSS.escape(t)}"]`) ? t : null; };
 addEventListener("hashchange", () => { const t = hashTab(); if (t) showTab(t); });
 
@@ -1211,7 +1212,7 @@ for (const [id, path] of [["f_project", "frames"], ["s_project", "shots"], ["n_p
   $("#" + id).addEventListener("input", (e) => { S[path].project = e.target.value; save(); });
 (async () => {
   if (!LIVE) {
-    $("#offline").innerHTML = `<div class="hint" style="border-color:var(--bad)"><b>This is a static preview — nothing here is connected.</b><br>Start the real panel: double-click <b>Flow Studio.command</b> in the flow-mcp folder, then use <b>http://127.0.0.1:8787</b>.</div>`;
+    $("#offline").innerHTML = `<div class="hint" style="border-color:var(--bad)"><b>This is a static preview — nothing here is connected.</b><br>Start the real panel: double-click <b>Flow Studio.command</b> in the flow-mcp folder, then use the link it opens (it ends in <b>?token=…</b> and changes on every restart). Or run <b>npm run studio</b>.</div>`;
     $("#status").innerHTML = `<span class="pill"><i class="tally down"></i>Not connected</span>`;
     renderAll(); showTab(S.tab); return;
   }

@@ -32,13 +32,33 @@ const CHROME_PATHS = [
 
 let browser: Browser | null = null;
 
-async function cdpUp(): Promise<boolean> {
+export type CdpState = "down" | "cdp" | "foreign";
+
+// Whatever answers on the port: nothing ("down"), a Chromium-family DevTools endpoint ("cdp"), or some other program
+// ("foreign"). Judged by the shape of /json/version, never by a brand name, because FLOW_MCP_CHROME may be Edge.
+export function classifyCdp(status: number | null, body: string): CdpState {
+  if (status === null) return "down";
+  if (status < 200 || status >= 300) return "foreign";
+  try {
+    const j = JSON.parse(body) as Record<string, unknown>;
+    if (j && typeof j.webSocketDebuggerUrl === "string" && j.webSocketDebuggerUrl && "Protocol-Version" in j) return "cdp";
+  } catch {
+    // not JSON
+  }
+  return "foreign";
+}
+
+async function cdpState(): Promise<CdpState> {
   try {
     const res = await fetch(`${CDP_URL}/json/version`, { signal: AbortSignal.timeout(1500) });
-    return res.ok;
+    return classifyCdp(res.status, await res.text());
   } catch {
-    return false;
+    return "down";
   }
+}
+
+async function cdpUp(): Promise<boolean> {
+  return (await cdpState()) === "cdp";
 }
 
 // Real Chrome with a dedicated profile: Google sign-in works normally and the
@@ -73,7 +93,13 @@ async function launchChrome(): Promise<void> {
 
 export async function getBrowser(): Promise<Browser> {
   if (browser?.isConnected()) return browser;
-  if (!(await cdpUp())) await launchChrome();
+  const state = await cdpState();
+  if (state === "foreign") {
+    throw new Error(
+      `Port ${CDP_PORT} is answered by another program, not by Chrome's DevTools endpoint. Free that port or set FLOW_MCP_CDP_PORT to a different one.`,
+    );
+  }
+  if (state === "down") await launchChrome();
   try {
     browser = await chromium.connectOverCDP(CDP_URL);
   } catch (e) {

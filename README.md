@@ -140,7 +140,7 @@ Nothing below costs a credit until step 4, and the assistant asks before spendin
 The same features, without an AI assistant in the loop:
 
 ```bash
-npm run studio     # then open http://127.0.0.1:8787
+npm run studio     # opens the panel at a private link (http://127.0.0.1:8787/?token=...); the link changes on every restart
 ```
 
 or double-click **Flow Studio.command** (Mac) or **Flow Studio.cmd** (Windows).
@@ -210,6 +210,8 @@ agree on what is running. That API listens on 127.0.0.1 only and needs a per-run
 | `flow_captions` | Burn spoken-word captions into any video, landscape or vertical, in one of five styles, at any height and size, in normal, capital or lowercase letters, in about 100 languages; returns the transcript so a misheard word can be fixed and the call repeated (local whisper.cpp, Chrome and FFmpeg, no credits) |
 | `flow_transcribe` | Hear the words in any video or audio on your computer, with each word's start and end time (local whisper.cpp, free) |
 | `flow_assemble` | Join clips into one MP4 (a project's clips, or any you list, in order) with optional music and voiceover, and separate volume for the clips' own sound. A voiceover can also be built line by line (`voice_lines`), each line cut from a take and placed at its own moment, for narration timed to on-screen titles (local FFmpeg, no credits) |
+| `flow_vertical` | Make a finished video vertical (9:16, default 1080x1920) with local ffmpeg: `blur` keeps the whole picture over a blurred copy of itself, `crop` fills the frame and cuts the centre. No Flow, no credits |
+| `flow_storyboard` | Plan N shots chained through N+1 still frames. Phase `frames` queues the stills (0 credits), phase `videos` queues the clips from frame k-1 to frame k; `max_credits` applies per clip |
 
 **Continuity between shots:** `chain_previous` (this clip starts on the last frame of the previous
 one), `first_frame` + `last_frame` (animate between two stills you chose), `reference_images` (keep a
@@ -245,7 +247,7 @@ key → Save key**. It's checked with Google before it's saved, and stored only 
   language setting is never changed, and prompts can be written in any language.
 - Environment variables: `GEMINI_API_KEY`, `FLOW_MCP_PORT` (8787), `FLOW_MCP_OUTPUT`,
   `FLOW_MCP_HOME`, `FLOW_MCP_CDP_PORT` (9333), `FLOW_MCP_CHROME`, `FLOW_MCP_PAUSE_MIN_S`,
-  `FLOW_MCP_PAUSE_MAX_S`.
+  `FLOW_MCP_PAUSE_MAX_S`, `FLOW_MCP_WATCH_SYSTEM_DOWNLOADS` (set to `0` to never look in your system Downloads folder for a file Chrome saved there by mistake).
 
 ## If something goes wrong
 
@@ -270,3 +272,38 @@ build."* Then fully quit and reopen your assistant app so it loads the new versi
 This automates Flow's web interface. It can break whenever Google changes that interface, and
 automated use may be against Google's terms of service. Use it on your own account, at your own
 risk.
+
+---
+
+## Fork changes
+
+This is a fork of GTAI-1/flow-mcp at upstream commit 25be199. **The whole fork has only been tested offline** (unit tests, a local HTTP server, ffmpeg); it has never been run against a signed-in Flow. What it changes:
+
+**Safety**
+- Downloads: the system Downloads folder (`~/Downloads`) is only consulted when nothing is arriving in the tool's own folder (no download in progress there, and none for a few seconds). Only files that look like media or ZIP by their content and that appeared after the download started are considered. Such a file is **copied** into the tool's folder, never moved or deleted, so a Flow file that Chrome put in Downloads stays there as well. Set `FLOW_MCP_WATCH_SYSTEM_DOWNLOADS=0` to never look there. Remaining risk: a media file you download yourself at that moment could be picked up as the result.
+- The wait for a download ends with an error if the Flow tab is closed, instead of waiting out the full timeout.
+- The Studio page needs its tokenised link, and tells the browser not to send the link as a referrer.
+- A malformed `Range` header no longer kills the process: an invalid or multi-range header is ignored (the whole file is served) and an unsatisfiable single range gets 416.
+- Project names: letters, digits and combining marks of any script are kept (a Chinese or Thai name is its own folder); everything else becomes `_`. Names that would leave the output folder (`.`, `..`), Windows device names (`CON`, `COM1`, `COM¹` ...) and names with no letter or digit (`!!!`, `___`) are refused with an error. Existing projects whose non-ASCII names were previously stored in a folder called `_` will get a new folder.
+- If a program that is not Chrome's DevTools endpoint answers on the CDP port, you now get a clear error naming `FLOW_MCP_CDP_PORT`.
+
+**What has not been checked against a live Flow**
+- No selector, label, click path or timeout in the Flow driver was changed. But two things that do reach Flow differ from upstream and have not been tried in a signed-in Flow session: project names may now contain non-ASCII letters, and those names are used in the tile titles and collection names the driver types into Flow and later looks up.
+
+**Windows**
+- Moves across drives work; no `rm` is needed anywhere.
+
+**New tools**
+- `flow_vertical`: local ffmpeg, 9:16 from a finished video (`blur` fill or centre `crop`), no Flow, no credits.
+- `flow_storyboard`: N shots chained through N+1 frames. Phase `frames` queues the stills (each made with the previous one as a reference), phase `videos` queues clips from frame k-1 to frame k. Example:
+  1. `flow_storyboard {phase:"frames", project:"Rain", aspect_ratio:"9:16", setting_card:"Mia, 8, red raincoat...", frames:[f1,f2,f3]}`
+  2. `flow_wait` until finished; note each job's file path
+  3. look at the frames; `flow_retry` any that failed
+  4. `flow_storyboard {phase:"videos", project:"Rain", aspect_ratio:"9:16", frame_files:[p1,p2,p3], shots:[{prompt:"..."},{prompt:"...", duration:10, max_credits:60}]}`
+  5. `flow_wait`, then `flow_assemble` (and `flow_vertical` for a landscape master)
+
+**Tests**
+- `npm test` builds, then runs Node's test runner (`node --test`) over `test/`. It needs `ffmpeg` and `ffprobe` on the PATH. One test uses `powershell.exe` on Windows and is skipped elsewhere. No test calls Flow or starts Chrome.
+
+**Not changed**
+- Licence situation is unchanged: upstream declares ISC in `package.json` and ships no LICENSE file.

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, extname, join } from "node:path";
 
@@ -16,7 +16,52 @@ export const BIN = IS_MAC ? "the Mac's Trash" : IS_WIN ? "the Recycle Bin" : "th
 export const FFMPEG_HINT = IS_MAC ? "brew install ffmpeg" : IS_WIN ? "winget install Gyan.FFmpeg" : "sudo apt install ffmpeg";
 
 // PowerShell single-quoted string: the only character that needs escaping is the quote itself.
-export const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
+// PowerShell also treats the typographic quotes U+2018, U+2019, U+201A and U+201B as single quotes, so those double too.
+export const psQuote = (s: string) => `'${s.replace(/['\u2018\u2019\u201A\u201B]/g, (c) => c + c)}'`;
+
+export interface MoveDeps {
+  rename: (src: string, dst: string) => void;
+  copy: (src: string, dst: string) => void;
+  unlink: (path: string) => void;
+  sleep: (ms: number) => void;
+}
+
+const realMoveDeps: MoveDeps = {
+  rename: renameSync,
+  copy: copyFileSync,
+  unlink: unlinkSync,
+  sleep: (ms) => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  },
+};
+
+// Moves a file across folders or drives. rename fails with EXDEV between drives and with EBUSY/EPERM while Windows
+// (antivirus, the indexer) still holds the file: retry a few times, then fall back to copy + best-effort delete.
+// A leftover source is harmless; failing a finished download over it is not.
+export function moveFile(src: string, dst: string, deps: Partial<MoveDeps> = {}): void {
+  const d = { ...realMoveDeps, ...deps };
+  for (let attempt = 0; ; attempt++) {
+    try {
+      d.rename(src, dst);
+      return;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EXDEV") break;
+      if ((code === "EBUSY" || code === "EPERM") && attempt < 4) {
+        d.sleep(200);
+        continue;
+      }
+      if (code === "EBUSY" || code === "EPERM") break;
+      throw e;
+    }
+  }
+  d.copy(src, dst);
+  try {
+    d.unlink(src);
+  } catch {
+    // The copy is in place; the source is left behind.
+  }
+}
 
 export function powershell(script: string, timeout = 120_000): string {
   return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], {
@@ -34,7 +79,7 @@ export function moveToBin(target: string): string {
     const name = basename(target);
     const ext = extname(name);
     const dest = existsSync(join(bin, name)) ? join(bin, `${name.slice(0, name.length - ext.length)}-${Date.now()}${ext}`) : join(bin, name);
-    renameSync(target, dest);
+    moveFile(target, dest);
     return dest;
   }
   if (IS_WIN) {
@@ -51,7 +96,7 @@ export function moveToBin(target: string): string {
     const bin = join(homedir(), ".local", "share", "Trash", "files");
     mkdirSync(bin, { recursive: true });
     const dest = join(bin, `${basename(target)}-${Date.now()}`);
-    renameSync(target, dest);
+    moveFile(target, dest);
     return dest;
   }
 }

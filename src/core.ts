@@ -8,6 +8,8 @@ import { KOKORO_DEFAULT_VOICE, KOKORO_MB, KOKORO_VOICES, kokoroReady, speakWithK
 import { extractFirstFrame, extractFrameAt, extractLastFrame } from "./chain.js";
 import { burnCaptions, captionedName, captionSetup, previewCaptions, transcribe } from "./captions.js";
 import { presenter } from "./presenter.js";
+import { makeVertical } from "./vertical.js";
+import { storyboardShape } from "./storyboard.js";
 import { CLASSIC_ASPECTS, IMAGE_ASPECTS, characterLook, createCharacter, createProject, downloadAsset, downloadCollection, trashAsset, editCharacter, getFlowState, listAssets, forgetCharacter, listCharacters, rememberCharacter, runAgentBatch, runContinue, runEdit, runExtend, runGeneration } from "./flow.js";
 import { JobQueue, type Job } from "./queue.js";
 import { BIN, COMPUTER, moveToBin } from "./platform.js";
@@ -16,7 +18,21 @@ import { TECHNIQUES, techniqueById } from "./techniques.js";
 export const OUTPUT_ROOT = process.env.FLOW_MCP_OUTPUT ?? join(homedir(), "flow-mcp-out");
 const words = (s: string) => s.split(/[^a-z0-9]+/i).filter((w) => w.length > 3).map((w) => w.toLowerCase());
 
-export const projectDir = (project: string) => resolve(OUTPUT_ROOT, project.replace(/[^\w.-]+/g, "_"));
+// Folder for a project name. Unicode letters, digits and combining marks survive (a Chinese or Thai name is its own
+// folder), everything else becomes "_". Names with no letter or digit left, names that would leave OUTPUT_ROOT and
+// Windows device names (COM1-9, LPT1-9 and their superscript forms COM¹ COM² COM³ ...) are refused rather than rewritten.
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9\u00B9\u00B2\u00B3]|lpt[1-9\u00B9\u00B2\u00B3])(\..*)?$/i;
+export const projectDir = (project: string) => {
+  const name = project.replace(/[. ]+$/, "").replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, "_").replace(/[. ]+$/, "");
+  if (!name) throw new Error(`Project name "${project}" has no usable characters; use letters, digits, _ . or -.`);
+  if (/^\.+$/.test(name)) throw new Error(`Project name "${project}" is only dots; give it a real name.`);
+  if (!/[\p{L}\p{N}]/u.test(name)) throw new Error(`Project name "${project}" has no letter or digit in it; give it a name with at least one.`);
+  if (RESERVED_NAME.test(name)) throw new Error(`Project name "${project}" is a reserved Windows device name; pick another.`);
+  const dir = resolve(OUTPUT_ROOT, name);
+  const rel = relative(OUTPUT_ROOT, dir);
+  if (!rel || rel === ".." || /^\.\.[\\/]/.test(rel) || isAbsolute(rel)) throw new Error(`Project name "${project}" would leave the output folder.`);
+  return dir;
+};
 
 const sceneSchema = z.object({
   prompt: z.string().min(1).describe("Full English prompt for one clip: action, shot and camera move, location, style, light, sound."),
@@ -289,6 +305,17 @@ export const shapes = {
     project: z.string().optional().describe("Films folder to save into. Default: the video's own folder when it is already in the films folder, otherwise 'Captions'."),
   },
   caption_setup: {},
+  vertical: {
+    video: z.string().min(1).describe("Absolute path of a finished video on this computer, e.g. a landscape film from flow_assemble. It is never changed."),
+    mode: z
+      .enum(["blur", "crop"])
+      .default("blur")
+      .describe("blur (default): the whole picture fitted to the width and centred over a blurred, enlarged copy of itself that fills the frame. crop: scale to cover the frame, then cut the centre (the sides are lost)."),
+    size: z.string().regex(/^\d{2,4}x\d{2,4}$/).default("1080x1920").describe("Output size as WIDTHxHEIGHT, default 1080x1920. Odd numbers are rounded down to even."),
+    project: z.string().min(1).optional().describe("Films folder to save into. Default: the video's own folder."),
+    output_name: z.string().min(1).optional().describe("File name without extension. Default: <video name>-vertical. An existing file is never overwritten: a number is added."),
+  },
+  storyboard: storyboardShape,
   agent: {
     project: z.string().min(1).describe("Folder name for the downloaded images."),
     scenes: z.array(z.string().min(1)).min(1).max(50).describe("One image description per scene, in order."),
@@ -472,6 +499,7 @@ export interface Core {
   captions(a: Args<"captions">): Promise<unknown>;
   presenter(a: Args<"presenter">): Promise<unknown>;
   caption_setup(): Promise<unknown>;
+  vertical(a: Args<"vertical">): Promise<unknown>;
 }
 
 // Flow's own voices: still offered when giving a character a voice, but narration no longer goes through Flow.
@@ -683,6 +711,7 @@ export class LocalCore implements Core {
   captions = captionsHere;
   presenter = presenterHere;
   caption_setup = captionSetupHere;
+  vertical = verticalHere;
 
   // Everything already downloaded, newest project first, so the panel can show past work after a restart.
   async outputs() {
@@ -916,4 +945,10 @@ export async function captionsHere({ project, ...a }: Args<"captions">) {
 
 export async function captionSetupHere() {
   return captionSetup();
+}
+
+// Vertical re-framing is plain ffmpeg on a finished file, so like captions it runs in whichever process gets the call.
+export async function verticalHere({ project, video, mode, size, output_name }: Args<"vertical">) {
+  const dir = project ? projectDir(project) : dirname(video);
+  return makeVertical({ video, mode, size, dir, output_name });
 }

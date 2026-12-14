@@ -2,15 +2,17 @@
 import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { z } from "zod";
 import { LocalCore, shapes, type Core } from "./core.js";
 import { PLAYBOOK } from "./playbook.js";
 import { RemoteCore } from "./remote.js";
-import { PORT, startServer } from "./server.js";
+import { FRAMES_NEXT, VIDEOS_NEXT, planStoryboard, type StoryboardInput } from "./storyboard.js";
+import { startServer, studioUrl } from "./server.js";
 
 const local = new LocalCore();
 const role = await startServer(local);
 const core: Core = role === "client" ? new RemoteCore() : local;
-const studio = role === "none" ? undefined : `http://127.0.0.1:${PORT}`;
+const studio = role === "none" ? undefined : studioUrl();
 
 const server = new McpServer({ name: "flow-mcp", version: "0.2.0" });
 
@@ -352,6 +354,42 @@ server.registerTool(
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   },
   (args) => reply(patient("flow_presenter", core.presenter(args))),
+);
+
+server.registerTool(
+  "flow_vertical",
+  {
+    title: "Make a landscape video vertical (9:16)",
+    description:
+      "Turn a finished video into a vertical one (default 1080x1920) with local ffmpeg: no credits, nothing sent to Flow. mode 'blur' (default) keeps the WHOLE picture, fitted to the width and centred over a blurred, enlarged copy of itself; mode 'crop' scales to cover the frame and cuts the centre. The sound is kept (a silent clip stays silent). The input is never changed and an existing file is never overwritten: a number is added to the name. Saved next to the video, or in `project`.",
+    inputSchema: shapes.vertical,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  },
+  (args) => reply(patient("flow_vertical", core.vertical(args))),
+);
+
+server.registerTool(
+  "flow_storyboard",
+  {
+    title: "First/last-frame chained storyboard",
+    description:
+      "Plan and queue a storyboard of N shots chained through N+1 still frames: frame k is the last frame of shot k and the first frame of shot k+1, so every cut lands on a frame you have already seen. Two phases, same project and aspect_ratio (REQUIRED, 16:9 or 9:16) in both. " +
+      "phase 'frames': give `frames` (N+1 prompts) and optionally a `setting_card` that is put word for word in front of every prompt to lock characters, props and place; the stills are queued in order (images cost 0 credits). " +
+      "Then flow_wait for them, look at them, and call phase 'videos' with `frame_files` (the N+1 absolute file paths flow_wait returned) and `shots` ([{prompt, duration 3-15 default 8, max_credits?}], exactly N): each clip runs from its first to its last frame. " +
+      "Honest limits: every frame after the first is made with the PREVIOUS frame as a REFERENCE image, so it inherits look and palette; this is not a true image-to-image edit (Flow-MCP has none) and a frame can drift. If one frame fails, every later frame fails too (each needs the one before); flow_retry with no ids re-queues them in order. Frames mode cannot also carry character reference images, so put the characters in setting_card. " +
+      "Credits: clips spend credits. max_credits defaults to 25 per clip, and a 720p 10 s Omni clip can quote above that and is then skipped (nothing spent): set max_credits at the top level or per shot.",
+    inputSchema: shapes.storyboard,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  },
+  async (args) => {
+    try {
+      // Parsing applies the schema defaults (max_credits 25, retries 1) that a hand-built object would otherwise lack.
+      const plan = z.object(shapes.generate).parse(planStoryboard(args as StoryboardInput));
+      return await reply(core.generate(plan), { next: args.phase === "frames" ? FRAMES_NEXT : VIDEOS_NEXT });
+    } catch (err) {
+      return { content: [{ type: "text", text: JSON.stringify({ error: err instanceof Error ? err.message : String(err) }, null, 2) }], isError: true };
+    }
+  },
 );
 
 await server.connect(new StdioServerTransport());
